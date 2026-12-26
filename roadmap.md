@@ -7,7 +7,7 @@
 - [x] A6 About Us and Contact pages (contact form, messages in Admin)
 - [x] A7 Navbar and footer
 - [ ] Send order emails to alibhutto2007@gmail.com: waits for a website domain the owner owns
-- [ ] Owner reviews the six perfumes, prices and descriptions in Admin → Products: waits on the owner
+- [ ] Owner uploads photos for the ten real perfumes in Admin → Products: waits on the owner
 
 ## Migration from the earlier project
 - [ ] Owner signs in to /admin with Google to confirm admin access: waits on the owner
