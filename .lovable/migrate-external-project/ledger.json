@@ -31,8 +31,8 @@
   "capability": "authorization",
   "source": "user_roles + has_role RLS; admin granted by email trigger for two owner emails",
   "outcome": "migrate",
-  "status": "pending",
-  "next_action": "visitor cannot read orders/messages/roles or insert orders (checked); admin path waits on owner sign-in"
+  "status": "verified",
+  "next_action": "visitor blocked from orders/messages/roles; temporary admin test user reached overview, orders, products, messages and deleted a message; test role removed"
  },
  {
   "capability": "uploaded file bytes",
@@ -102,6 +102,6 @@
   "source": "build, tests, shop flow, order placement, admin gate",
   "outcome": "pending",
   "status": "pending",
-  "next_action": "admin sign-in and admin screens wait on the owner"
+  "next_action": "all pages checked at desktop/tablet/phone, contact form to admin messages checked; owner's own Google sign-in and picture upload still unchecked"
  }
 ]
