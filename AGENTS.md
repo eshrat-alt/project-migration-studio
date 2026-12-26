@@ -28,3 +28,11 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+
+## Project rules
+
+- Shoppers have no accounts: orders are created only by the public `placeOrder` server function, which prices items from the database, never from browser input. Why: prices sent by the browser can be forged.
+- Admin pages live under `src/routes/_authenticated/admin*` and read/write through the browser client under row-level security (`has_role(..., 'admin')`); roles are kept in `user_roles`. Why: one access rule enforced in the database.
+- Product pictures uploaded by admins go to the private `product-images` bucket via a server function and are served by `/api/public/product-image/$name`. Why: public buckets are blocked in this workspace.
+- Shop-wide constants (name, WhatsApp number, categories, price format) live in `src/lib/site.ts`.

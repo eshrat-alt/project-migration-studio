@@ -10,6 +10,11 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    // A new page starts at its top at once; "smooth" from the stylesheet is for in-page moves only.
+    scrollRestorationBehavior: "instant",
+    // Cross-fade between pages, but not when only filters or data change.
+    defaultViewTransition: { types: ({ pathChanged }) => (pathChanged ? ["page"] : false) },
+    defaultPreload: "intent",
     // Lets Query own freshness; set caching defaults on the QueryClient, not the router.
     defaultPreloadStaleTime: 0,
   });

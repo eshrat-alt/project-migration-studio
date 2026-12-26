@@ -22,6 +22,8 @@ const buttonVariants = cva(
         xs: "h-6 gap-1 rounded-md px-2 text-xs [&_svg]:size-3",
         sm: "h-8 rounded-md px-3 text-xs",
         lg: "h-10 rounded-md px-8",
+        // The shop's main calls to action
+        cta: "h-12 px-8 text-xs tracking-[0.2em] uppercase transition-[color,background-color,transform] active:scale-[0.98]",
         icon: "h-9 w-9",
         "icon-xs": "h-6 w-6 [&_svg]:size-3",
         "icon-sm": "h-8 w-8",
