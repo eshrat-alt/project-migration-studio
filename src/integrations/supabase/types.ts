@@ -42,6 +42,46 @@ export type Database = {
         }
         Relationships: []
       }
+      coupons: {
+        Row: {
+          code: string
+          created_at: string
+          discount_type: string
+          discount_value: number
+          expires_at: string | null
+          id: string
+          is_active: boolean
+          max_uses: number | null
+          min_order_amount: number
+          used_count: number
+        }
+        ComputedFields: never
+        Insert: {
+          code: string
+          created_at?: string
+          discount_type: string
+          discount_value: number
+          expires_at?: string | null
+          id?: string
+          is_active?: boolean
+          max_uses?: number | null
+          min_order_amount?: number
+          used_count?: number
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          discount_type?: string
+          discount_value?: number
+          expires_at?: string | null
+          id?: string
+          is_active?: boolean
+          max_uses?: number | null
+          min_order_amount?: number
+          used_count?: number
+        }
+        Relationships: []
+      }
       order_items: {
         Row: {
           id: string
@@ -87,36 +127,48 @@ export type Database = {
       }
       orders: {
         Row: {
+          coupon_code: string | null
           created_at: string
           customer_address: string
           customer_name: string
           customer_phone: string
+          discount: number
           id: string
           order_number: number
           payment_method: string
+          payment_status: string
+          phone_key: string | null
           status: string
           total: number
         }
         ComputedFields: never
         Insert: {
+          coupon_code?: string | null
           created_at?: string
           customer_address: string
           customer_name: string
           customer_phone: string
+          discount?: number
           id?: string
           order_number?: never
           payment_method?: string
+          payment_status?: string
+          phone_key?: never
           status?: string
           total: number
         }
         Update: {
+          coupon_code?: string | null
           created_at?: string
           customer_address?: string
           customer_name?: string
           customer_phone?: string
+          discount?: number
           id?: string
           order_number?: never
           payment_method?: string
+          payment_status?: string
+          phone_key?: never
           status?: string
           total?: number
         }
@@ -132,6 +184,7 @@ export type Database = {
           is_active: boolean
           name: string
           price: number
+          stock: number | null
         }
         ComputedFields: never
         Insert: {
@@ -143,6 +196,7 @@ export type Database = {
           is_active?: boolean
           name: string
           price: number
+          stock?: number | null
         }
         Update: {
           category?: string
@@ -153,6 +207,92 @@ export type Database = {
           is_active?: boolean
           name?: string
           price?: number
+          stock?: number | null
+        }
+        Relationships: []
+      }
+      reviews: {
+        Row: {
+          comment: string
+          created_at: string
+          id: string
+          is_demo: boolean
+          product_id: string
+          rating: number
+          reviewer_name: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          comment: string
+          created_at?: string
+          id?: string
+          is_demo?: boolean
+          product_id: string
+          rating: number
+          reviewer_name: string
+          status?: string
+        }
+        Update: {
+          comment?: string
+          created_at?: string
+          id?: string
+          is_demo?: boolean
+          product_id?: string
+          rating?: number
+          reviewer_name?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reviews_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      store_settings: {
+        Row: {
+          address: string | null
+          contact_email: string | null
+          currency_symbol: string
+          id: boolean
+          logo_url: string | null
+          notify_new_messages: boolean
+          notify_new_orders: boolean
+          phone_display: string
+          shop_name: string
+          updated_at: string
+          whatsapp_number: string
+        }
+        ComputedFields: never
+        Insert: {
+          address?: string | null
+          contact_email?: string | null
+          currency_symbol?: string
+          id?: boolean
+          logo_url?: string | null
+          notify_new_messages?: boolean
+          notify_new_orders?: boolean
+          phone_display?: string
+          shop_name?: string
+          updated_at?: string
+          whatsapp_number?: string
+        }
+        Update: {
+          address?: string | null
+          contact_email?: string | null
+          currency_symbol?: string
+          id?: boolean
+          logo_url?: string | null
+          notify_new_messages?: boolean
+          notify_new_orders?: boolean
+          phone_display?: string
+          shop_name?: string
+          updated_at?: string
+          whatsapp_number?: string
         }
         Relationships: []
       }
@@ -180,6 +320,23 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      apply_order_effects: {
+        Args: { _coupon_id: string; _order_id: string }
+        Returns: undefined
+      }
+      customer_summaries: {
+        Args: { _search?: string }
+        Returns: {
+          customer_address: string
+          customer_name: string
+          customer_phone: string
+          first_order_at: string
+          last_order_at: string
+          order_count: number
+          phone_key: string
+          total_spent: number
+        }[]
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
