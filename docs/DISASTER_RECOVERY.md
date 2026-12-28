@@ -104,18 +104,30 @@ It runs automatically:
 
 ### 5.2 Staging Supabase project drill (procedure)
 
-A staging project is required to test the Supabase-managed pieces (Auth triggers, Storage, PostgREST/RLS as seen by real JWT roles). **Status: not provisioned yet** — the available Supabase management token cannot create projects or read the organization (HTTP 403), so this must be done once from the Supabase dashboard (or with a token that has `projects:write` / `organizations_read`).
+A staging project is required to test the Supabase-managed pieces (Auth triggers, Storage, PostgREST/RLS as seen by real JWT roles). **Status: not provisioned yet.**
+
+Required permissions to create a separate Supabase staging project:
+- **Dashboard route (recommended):** sign in as an **owner/admin of the Supabase organization**, create a new project, and add a payment method if the org's plan requires one. No API token needed.
+- **Management API route:** a personal access token belonging to an org owner/admin with `organizations_read` and `projects:write` scopes, plus `organization_id` as the resource context. The current token has `organizations_read` missing (`GET /v1/organizations` → 403 `Missing required permission(s): organizations_read`) and `POST /v1/projects` → 403 `Resource context not found`, so it **cannot** provision staging.
+
+**Never use the production project as a substitute for staging.**
 
 1. Create a **new** Supabase project (free tier is enough) named e.g. `alyara-staging`; never reuse the production project ref.
 2. Copy its connection string and API keys into `.env.test` (see `.env.test.example`): `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_SERVICE_ROLE_KEY`.
 3. Apply migrations `drizzle/migrations/0000` … `0005` to the staging project (in order).
 4. Seed minimal data (or restore the latest backup archive into it as in §3.1).
-5. Run the verification:
+5. **Verify test isolation first** (before any integration test runs):
+   ```bash
+   npx vitest run src/test/test-db-guard.test.ts   # guard rules, incl. production-ref rejection
+   npm run test:integration                       # must SKIP when .env.test / TEST_* are absent
+   ```
+   Confirm `TEST_SUPABASE_URL` and `TEST_DATABASE_URL` resolve to the **staging** project ref (not `ayjcxjuvtsgvtvvufzyt`), and that `TEST_SUPABASE_SERVICE_ROLE_KEY` differs from the production service-role key. The guard in `src/test/test-db-guard.ts` refuses production refs/values before any query runs, and `assertNotProductionTarget()` gates every destructive operation.
+6. Run the integration suite against the verified staging target:
    ```bash
    npm run test:integration          # order creation, idempotency, coupons, stock — staging only
    ```
-   The guard in `src/test/test-db-guard.ts` refuses production refs/values before any query runs.
-6. Re-run the restore drill into the staging project after schema changes and verify the checklist in §5.1.
+   Then re-check production row counts and sequences to confirm zero drift.
+7. Re-run the restore drill into the staging project after schema changes and verify the checklist in §5.1.
 
 **Guardrails:** never point a restore at production (`verify-restore.sh` refuses remote hosts; the test guard refuses the production project ref/values). Always confirm the target project ref in the connection string before running `psql`.
 

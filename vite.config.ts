@@ -36,6 +36,10 @@ function devApiAssetFix(): Plugin {
 export default defineConfig({
   // Allow sharing local dev via Cloudflare Tunnel / LAN (Vite 8 blocks unknown Host headers by default).
   server: { port: 3000, allowedHosts: true },
+  // Vite's preview CORS middleware answers cross-origin OPTIONS with 204 before
+  // our request middleware runs, so let the app's own 403 check handle preflights
+  // in `vite preview` too (this does not weaken CORS or CSRF protections).
+  preview: { cors: false },
   optimizeDeps: {
     // Pre-bundle the UI libraries up front so Vite does not re-optimize
     // (and rewrite its cache dir) mid-session when a page is first visited.
