@@ -1,0 +1,53 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+.output
+.output-*
+.vinxi
+.tanstack/**
+.nitro
+*.local
+
+# Wrangler / Cloudflare
+.wrangler/
+.dev.vars
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Environment secrets (only the example templates are committed)
+.env
+.env.*
+!.env.example
+!.env.test.example
+.vercel
+.clerk/
+
+# Local database backups (never commit)
+backups/
+*.sql.gz
+
+# Local tooling / scratch artifacts
+.playwright-cli/
+/*.yaml
+*.tgz
+
+# Internal security reports — kept out of the public repository
+/docs/DATABASE_SECURITY_*.md

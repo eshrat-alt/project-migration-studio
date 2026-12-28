@@ -1,0 +1,121 @@
+name: Database restore drill
+
+# Weekly drill that restores the LATEST stored backup from S3 into a throwaway
+# Postgres container and verifies business tables, RLS, policies, grants,
+# functions, triggers and row counts. Independent of the backup job so it also
+# proves previously stored backups are still restorable.
+#
+# Scheduling: the weekly cron only runs when the repository variable
+# BACKUP_ENABLED is "true". Manual runs are always allowed.
+#
+# Required repository secrets: same S3 secrets as db-backup.yml
+#   BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY,
+#   optional BACKUP_S3_REGION, BACKUP_S3_ENDPOINT, BACKUP_ALERT_WEBHOOK
+
+on:
+  schedule:
+    - cron: "30 3 * * 1" # Mondays at 03:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: db-restore-drill
+  cancel-in-progress: false
+
+env:
+  BACKUP_PREFIX: alyara-db-backups/
+
+jobs:
+  restore-drill:
+    if: github.event_name != 'schedule' || vars.BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore_drill_local_only
+          POSTGRES_DB: restore_drill
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+
+      - name: Download latest backup from S3 and verify checksum
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION || 'us-east-1' }}
+          AWS_ENDPOINT_URL: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BUCKET:-}" ]; then
+            echo "::error::Repository secret BACKUP_S3_BUCKET is not set."
+            exit 1
+          fi
+          latest="$(aws s3 ls "s3://${BUCKET}/${BACKUP_PREFIX}" --only-show-errors | awk '{print $4}' | grep -E '^alyara-.*\.sql\.gz$' | sort | tail -1)"
+          if [ -z "$latest" ]; then
+            echo "::error::No backup found in s3://${BUCKET}/${BACKUP_PREFIX}"
+            exit 1
+          fi
+          mkdir -p drill
+          aws s3 cp "s3://${BUCKET}/${BACKUP_PREFIX}${latest}" "drill/${latest}" --only-show-errors
+          aws s3 cp "s3://${BUCKET}/${BACKUP_PREFIX}${latest}.sha256" "drill/${latest}.sha256" --only-show-errors
+          (cd drill && sha256sum -c "${latest}.sha256")
+          echo "DRILL_ARCHIVE=drill/${latest}" >> "$GITHUB_ENV"
+          echo "DRILL_NAME=${latest}" >> "$GITHUB_ENV"
+
+      - name: Restore into throwaway Postgres and verify
+        env:
+          TARGET_DATABASE_URL: postgresql://postgres:restore_drill_local_only@localhost:5432/restore_drill
+        run: bash scripts/verify-restore.sh "${DRILL_ARCHIVE}" "${TARGET_DATABASE_URL}"
+
+      - name: Write job summary
+        run: |
+          {
+            echo "### Database restore drill"
+            echo "- Archive: \`${DRILL_NAME}\`"
+            echo "- Checksum verified, restored into a throwaway Postgres 17 container, all checks passed."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  notify-failure:
+    needs: restore-drill
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update a failure issue (and optional webhook)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WEBHOOK: ${{ secrets.BACKUP_ALERT_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          title="Database restore drill failed"
+          body="The weekly restore drill could not restore or verify the latest backup. Run: ${RUN_URL}"
+          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "in:title \"${title}\"" --json number --jq '.[0].number // empty' || true)"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "${GITHUB_REPOSITORY}" --body "$body"
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "$title" --body "$body"
+          fi
+          if [ -n "${WEBHOOK:-}" ]; then
+            curl -fsS -X POST -H "Content-Type: application/json" --data "{\"text\":\"${title}: ${RUN_URL}\"}" "$WEBHOOK" >/dev/null \
+              || echo "::warning::Webhook notification failed"
+          fi

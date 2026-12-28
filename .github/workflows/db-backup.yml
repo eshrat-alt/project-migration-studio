@@ -1,0 +1,220 @@
+name: Database backup
+
+# Daily logical backup of the Supabase Postgres database to private
+# S3-compatible storage, followed by an automatic restore verification in a
+# throwaway Postgres container.
+#
+# Scheduling: the daily cron only runs when the repository variable
+# BACKUP_ENABLED is "true". Set it after the secrets below exist.
+# Manual runs (workflow_dispatch) are always allowed.
+#
+# Required repository secrets:
+#   DATABASE_URL                 Postgres URL for the read-only backup role
+#   BACKUP_S3_BUCKET             private bucket name (backups never go to artifacts)
+#   BACKUP_S3_ACCESS_KEY_ID      access key limited to the backup prefix
+#   BACKUP_S3_SECRET_ACCESS_KEY  secret key
+# Optional repository secrets:
+#   BACKUP_S3_REGION             default: us-east-1
+#   BACKUP_S3_ENDPOINT           for R2 / other S3-compatible providers
+#   BACKUP_ALERT_WEBHOOK         POSTed on failure (Slack/Teams style incoming webhook)
+# Optional repository variables:
+#   BACKUP_ENABLED               "true" activates the daily schedule
+#   BACKUP_RETENTION_DAYS        default: 30
+#
+# Credentials are only passed through env vars; nothing prints them.
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # daily at 02:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+env:
+  BACKUP_PREFIX: alyara-db-backups/
+  RETENTION_DAYS: ${{ vars.BACKUP_RETENTION_DAYS || '30' }}
+
+jobs:
+  backup:
+    if: github.event_name != 'schedule' || vars.BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client (pg_dump)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+
+      - name: Preflight — required secrets
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          S3_KEY: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          S3_SECRET: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+        run: |
+          missing=""
+          [ -n "$DATABASE_URL" ] || missing="$missing DATABASE_URL"
+          [ -n "$BUCKET" ] || missing="$missing BACKUP_S3_BUCKET"
+          [ -n "$S3_KEY" ] || missing="$missing BACKUP_S3_ACCESS_KEY_ID"
+          [ -n "$S3_SECRET" ] || missing="$missing BACKUP_S3_SECRET_ACCESS_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - name: Create backup
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_DIR: ${{ runner.temp }}/backups
+          RETENTION_DAYS: "1" # remote retention is enforced on the bucket below
+        run: bash scripts/backup-db.sh
+
+      - name: Verify checksum locally
+        run: |
+          cd "${RUNNER_TEMP}/backups"
+          sha256sum -c ./*.sql.gz.sha256
+
+      - name: Upload archive and checksum to S3-compatible storage
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION || 'us-east-1' }}
+          AWS_ENDPOINT_URL: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+        run: |
+          aws s3 cp "${RUNNER_TEMP}/backups/" "s3://${BUCKET}/${BACKUP_PREFIX}" \
+            --recursive --exclude "*" --include "alyara-*" --only-show-errors
+
+      - name: Verify uploaded checksum (download round-trip)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION || 'us-east-1' }}
+          AWS_ENDPOINT_URL: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          file="$(ls "${RUNNER_TEMP}"/backups/alyara-*.sql.gz | head -1)"
+          name="$(basename "$file")"
+          mkdir -p "${RUNNER_TEMP}/roundtrip"
+          aws s3 cp "s3://${BUCKET}/${BACKUP_PREFIX}${name}" "${RUNNER_TEMP}/roundtrip/${name}" --only-show-errors
+          aws s3 cp "s3://${BUCKET}/${BACKUP_PREFIX}${name}.sha256" "${RUNNER_TEMP}/roundtrip/${name}.sha256" --only-show-errors
+          cd "${RUNNER_TEMP}/roundtrip"
+          sha256sum -c "${name}.sha256"
+          echo "BACKUP_NAME=${name}" >> "$GITHUB_ENV"
+
+      - name: Prune backups older than retention window
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION || 'us-east-1' }}
+          AWS_ENDPOINT_URL: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          cutoff="$(date -u -d "${RETENTION_DAYS} days ago" +%s)"
+          aws s3 ls "s3://${BUCKET}/${BACKUP_PREFIX}" --only-show-errors | while read -r date time size key; do
+            [ -n "${key:-}" ] || continue
+            case "$key" in alyara-*) ;; *) continue ;; esac
+            ts="$(date -u -d "${date} ${time}" +%s)"
+            if [ "$ts" -lt "$cutoff" ]; then
+              aws s3 rm "s3://${BUCKET}/${BACKUP_PREFIX}${key}" --only-show-errors
+            fi
+          done
+          echo "Retention: removed backups older than ${RETENTION_DAYS} days."
+
+      - name: Write job summary
+        run: |
+          {
+            echo "### Database backup"
+            echo "- Archive: \`${BACKUP_NAME}\`"
+            echo "- SHA-256 verified locally and after upload round-trip."
+            echo "- Restore verification runs in the next job."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  verify-restore:
+    needs: backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore_verify_local_only
+          POSTGRES_DB: restore_verify
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+
+      - name: Download latest backup from S3 and verify checksum
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION || 'us-east-1' }}
+          AWS_ENDPOINT_URL: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          latest="$(aws s3 ls "s3://${BUCKET}/${BACKUP_PREFIX}" --only-show-errors | awk '{print $4}' | grep -E '^alyara-.*\.sql\.gz$' | sort | tail -1)"
+          if [ -z "$latest" ]; then
+            echo "::error::No backup found in s3://${BUCKET}/${BACKUP_PREFIX}"
+            exit 1
+          fi
+          mkdir -p restore
+          aws s3 cp "s3://${BUCKET}/${BACKUP_PREFIX}${latest}" "restore/${latest}" --only-show-errors
+          aws s3 cp "s3://${BUCKET}/${BACKUP_PREFIX}${latest}.sha256" "restore/${latest}.sha256" --only-show-errors
+          (cd restore && sha256sum -c "${latest}.sha256")
+          echo "RESTORE_ARCHIVE=restore/${latest}" >> "$GITHUB_ENV"
+
+      - name: Restore into throwaway Postgres and verify
+        env:
+          TARGET_DATABASE_URL: postgresql://postgres:restore_verify_local_only@localhost:5432/restore_verify
+        run: bash scripts/verify-restore.sh "${RESTORE_ARCHIVE}" "${TARGET_DATABASE_URL}"
+
+  notify-failure:
+    needs: [backup, verify-restore]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update a failure issue (and optional webhook)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WEBHOOK: ${{ secrets.BACKUP_ALERT_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          title="Database backup failed"
+          body="The database backup workflow failed. Run: ${RUN_URL}"
+          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "in:title \"${title}\"" --json number --jq '.[0].number // empty' || true)"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "${GITHUB_REPOSITORY}" --body "$body"
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "$title" --body "$body"
+          fi
+          if [ -n "${WEBHOOK:-}" ]; then
+            curl -fsS -X POST -H "Content-Type: application/json" --data "{\"text\":\"${title}: ${RUN_URL}\"}" "$WEBHOOK" >/dev/null \
+              || echo "::warning::Webhook notification failed"
+          fi

@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798317898909,
+      "tag": "0000_create_shop",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798361884387,
+      "tag": "0001_store_management",
+      "breakpoints": true
+    }
+  ]
+}

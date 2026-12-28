@@ -1,0 +1,107 @@
+[
+ {
+  "capability": "code",
+  "source": "TanStack Start app (Alyara Perfumes shop + admin panel)",
+  "outcome": "migrate",
+  "status": "verified",
+  "next_action": "build OK, 19 tests pass, shop/checkout/about/categories/contact/auth pages load"
+ },
+ {
+  "capability": "schema",
+  "source": "drizzle/migrations 0000-0003 (user_roles, products, orders, order_items, contact_messages, has_role, order_stats, grant_owner_admin)",
+  "outcome": "migrate",
+  "status": "verified",
+  "next_action": "applied as one migration; 5 tables, 3 functions, admin trigger"
+ },
+ {
+  "capability": "records",
+  "source": "6 seed products in migration; no export of orders, messages or admin-added products",
+  "outcome": "migrate",
+  "status": "pending",
+  "next_action": "6 seed products loaded; request export of products, orders, order_items, contact_messages from the old project"
+ },
+ {
+  "capability": "auth identities",
+  "source": "Google sign-in for admins via Lovable Cloud auth; shoppers have no accounts",
+  "outcome": "migrate",
+  "status": "pending",
+  "next_action": "Google sign-in enabled; owner must sign in once with Google to confirm admin access (not testable without the owner's Google account)"
+ },
+ {
+  "capability": "authorization",
+  "source": "user_roles + has_role RLS; admin granted by email trigger for two owner emails",
+  "outcome": "migrate",
+  "status": "verified",
+  "next_action": "visitor blocked from orders/messages/roles; temporary admin test user reached overview, orders, products, messages and deleted a message; test role removed"
+ },
+ {
+  "capability": "uploaded file bytes",
+  "source": "private product-images storage bucket (admin uploads) - bytes not in archive",
+  "outcome": "migrate",
+  "status": "pending",
+  "next_action": "private bucket recreated; pictures uploaded by admins in the old project are not in the archive"
+ },
+ {
+  "capability": "site images",
+  "source": "12 Lovable asset pointers from the old project",
+  "outcome": "migrate",
+  "status": "verified",
+  "next_action": "12 images re-uploaded to this project, all return 200"
+ },
+ {
+  "capability": "external providers",
+  "source": "Lovable owner notification email (@lovable.dev/email-js notifyOwner) for orders and contact messages",
+  "outcome": "preserve",
+  "status": "verified",
+  "next_action": "owner notification email sent for trial order"
+ },
+ {
+  "capability": "public endpoints",
+  "source": "/api/public/product-image/$name",
+  "outcome": "preserve",
+  "status": "verified",
+  "next_action": "/api/public/product-image returns 404 for unknown names; real file path needs an admin upload"
+ },
+ {
+  "capability": "callbacks",
+  "source": "Google OAuth redirect to /auth",
+  "outcome": "migrate",
+  "status": "pending",
+  "next_action": "verify with owner's Google sign-in"
+ },
+ {
+  "capability": "webhooks",
+  "source": "none found",
+  "outcome": "n/a",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "schedules",
+  "source": "none found (cron-auth helper unused)",
+  "outcome": "n/a",
+  "status": "verified",
+  "next_action": "no call sites"
+ },
+ {
+  "capability": "secrets",
+  "source": "LOVABLE_API_KEY only (platform-provided)",
+  "outcome": "n/a",
+  "status": "verified",
+  "next_action": "LOVABLE_API_KEY present (owner email sent)"
+ },
+ {
+  "capability": "cutover",
+  "source": "old project 8b98f31d",
+  "outcome": "pending",
+  "status": "pending",
+  "next_action": "owner publishes this project; trial order used number 1001, next order is 1002"
+ },
+ {
+  "capability": "verification",
+  "source": "build, tests, shop flow, order placement, admin gate",
+  "outcome": "pending",
+  "status": "pending",
+  "next_action": "all pages checked at desktop/tablet/phone, contact form to admin messages checked; owner's own Google sign-in and picture upload still unchecked"
+ }
+]
