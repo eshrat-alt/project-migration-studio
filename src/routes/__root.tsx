@@ -133,6 +133,8 @@ function RootShell({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
+        {/* Cinematic first-visit introduction; self-contained, session-gated, no React state. */}
+        <script src="/alyara/intro.js" />
         <ClerkProvider>
           {children}
           <Scripts />
