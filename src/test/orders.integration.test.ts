@@ -205,4 +205,80 @@ describe.skipIf(!configured)("orders integration (staging database)", () => {
     expect(data ?? []).toHaveLength(0);
     expect(await stockOf(lowStock.id)).toBe(before);
   });
+
+  it("reads active products with price and stock for the checkout catalog", async () => {
+    const { data, error } = await supabaseAdmin
+      .from("products")
+      .select("id, name, price, stock, is_active")
+      .eq("is_active", true)
+      .order("created_at", { ascending: true });
+    expect(error).toBeNull();
+    expect((data ?? []).length).toBeGreaterThan(0);
+    const found = (data ?? []).find((p) => p.id === product.id);
+    expect(found).toBeDefined();
+    expect(found?.price).toBe(product.price);
+  });
+
+  it("persists checkout order items and initial status history", async () => {
+    const key = crypto.randomUUID();
+    const stockBefore = await stockOf(product.id);
+    const result = await createOrder(baseInput({ idempotencyKey: key }) as never);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const { data: rows } = await supabaseAdmin
+      .from("orders")
+      .select("id, status, customer_name, customer_phone")
+      .eq("idempotency_key", key);
+    expect(rows).toHaveLength(1);
+    const order = rows?.[0];
+    if (!order) return;
+    createdOrderIds.push(order.id);
+    expect(order.status).toBe("pending");
+    expect(order.customer_name).toBe("Integration Test");
+
+    const { data: items } = await supabaseAdmin
+      .from("order_items")
+      .select("product_id, quantity, unit_price")
+      .eq("order_id", order.id);
+    expect(items).toHaveLength(1);
+    expect(items?.[0]?.product_id).toBe(product.id);
+    expect(items?.[0]?.quantity).toBe(1);
+
+    const { data: history } = await supabaseAdmin
+      .from("order_status_history")
+      .select("status")
+      .eq("order_id", order.id);
+    expect((history ?? []).map((h) => h.status)).toContain("pending");
+
+    expect(await stockOf(product.id)).toBe(stockBefore - 1);
+  });
+
+  it("supports admin order status updates and records status history", async () => {
+    const key = crypto.randomUUID();
+    const result = await createOrder(baseInput({ idempotencyKey: key }) as never);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const { data: rows } = await supabaseAdmin.from("orders").select("id").eq("idempotency_key", key);
+    const orderId = rows?.[0]?.id;
+    if (!orderId) return;
+    createdOrderIds.push(orderId);
+
+    const { updateOrderStatus } = await import("@/lib/admin.server");
+    await destructive("admin status update", () => updateOrderStatus(orderId, "confirmed"));
+
+    const { data: updated } = await supabaseAdmin
+      .from("orders")
+      .select("status")
+      .eq("id", orderId)
+      .single();
+    expect(updated?.status).toBe("confirmed");
+
+    const { data: history } = await supabaseAdmin
+      .from("order_status_history")
+      .select("status")
+      .eq("order_id", orderId)
+      .order("created_at", { ascending: true });
+    expect((history ?? []).map((h) => h.status)).toEqual(["pending", "confirmed"]);
+  });
 });
